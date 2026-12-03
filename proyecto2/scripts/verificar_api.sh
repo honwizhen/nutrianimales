@@ -16,7 +16,9 @@ SESSION=$(curl -fsS "${APP[@]}" -H "Authorization: user_token ${GLPI_USER_TOKEN}
 echo "   OK"
 H=(-H "Session-Token: ${SESSION}" "${APP[@]}")
 
-for item in Ticket Change Problem ITILCategory SLA Computer; do
+# ITILCategory no se revisa: Technician no puede listar categorias por API (403)
+# y N8N no lo necesita, porque envia itilcategories_id directo.
+for item in Ticket Change Problem SLA Computer; do
   code=$(curl -s -o /dev/null -w '%{http_code}' "${H[@]}" "${API}/${item}?range=0-0")
   case "$code" in
     200|206) echo "   ${item}: OK (${code})" ;;

@@ -12,9 +12,9 @@ services:
     restart: unless-stopped
     environment:
       MARIADB_RANDOM_ROOT_PASSWORD: "1"
-      MARIADB_DATABASE: ${GLPI_DB_NAME}
-      MARIADB_USER: ${GLPI_DB_USER}
-      MARIADB_PASSWORD: ${GLPI_DB_PASSWORD}
+      MARIADB_DATABASE: ${GLPI_DB_NAME:?falta GLPI_DB_NAME en .env}
+      MARIADB_USER: ${GLPI_DB_USER:?falta GLPI_DB_USER en .env}
+      MARIADB_PASSWORD: ${GLPI_DB_PASSWORD:?falta GLPI_DB_PASSWORD en .env}
       TZ: ${TZ:-America/Costa_Rica}
     volumes:
       - glpi_db_data:/var/lib/mysql
