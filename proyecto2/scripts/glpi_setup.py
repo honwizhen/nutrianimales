@@ -272,9 +272,11 @@ def setup_bot_user(g, password):
     if not password:
         print("   ! falta N8N_BOT_PASSWORD en .env; se omite")
         return
+    # profiles_id = perfil predeterminado. Sin esto GLPI abre la sesion de la API
+    # con Self-Service (asignado por la regla por defecto) y da 403 en Change/Problem.
     uid = g.create("User", {"name": BOT_LOGIN, "realname": "Automatizacion N8N",
                             "password": password, "password2": password,
-                            "is_active": 1})
+                            "is_active": 1, "profiles_id": TECHNICIAN_PROFILE_ID})
     g.create("Profile_User", {"users_id": uid, "profiles_id": TECHNICIAN_PROFILE_ID,
                               "entities_id": 0, "is_recursive": 1})
     print(f"   + User '{BOT_LOGIN}' creado (id {uid}) con perfil Technician")
