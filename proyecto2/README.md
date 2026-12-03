@@ -21,6 +21,20 @@ docker compose logs -f glpi   # esperar a que termine la instalación automátic
 
 Abrir `http://<IP-del-host>:8090` y entrar con `glpi` / `glpi`.
 
+Si en vez del login aparece el asistente de instalación ("Instalar / Actualizar"), la instalación automática no corrió. Revisar primero que `GLPI_DB_NAME` no esté vacío en `.env`. Luego:
+
+1. Dar permisos al usuario `glpi` en MariaDB (la clave de root sale en `docker compose logs glpi-db | grep "GENERATED ROOT PASSWORD"`):
+   ```bash
+   docker exec -it nutri_glpi_db mariadb -uroot -p
+   ```
+   ```sql
+   CREATE DATABASE IF NOT EXISTS glpi CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   GRANT ALL PRIVILEGES ON glpi.* TO 'glpi'@'%';
+   GRANT SELECT ON mysql.time_zone_name TO 'glpi'@'%';
+   FLUSH PRIVILEGES;
+   ```
+2. En el asistente: servidor `glpi-db`, usuario `glpi`, la clave de `GLPI_DB_PASSWORD`, base de datos existente `glpi`.
+
 Si UFW está activo, abrir el puerto con `sudo ufw allow 8090/tcp`. Esto dispara la alerta H1 del Proyecto I: es un cambio esperado.
 
 ## 2. Asegurar las cuentas por defecto
@@ -36,15 +50,13 @@ GLPI crea cuatro cuentas con contraseñas conocidas. En Administración > Usuari
 
 ## 3. Activar la API REST
 
-Configuración > General > pestaña API:
+Configuración > General > pestaña API (GLPI 11):
 
-1. Activar la API REST (la API "legacy" v1, `apirest.php`).
-2. Activar "inicio de sesión con credenciales" (solo mientras corre el script del paso 4).
-3. Activar "inicio de sesión con token externo".
-4. Agregar un cliente de API llamado `n8n`, activo, y regenerar su App-Token. Opcional: limitar el rango de IP a la red del host.
-5. Copiar el App-Token a `GLPI_APP_TOKEN` en `.env`.
-
-Comprobar: `http://<IP-del-host>:8090/apirest.php` debe mostrar la documentación de la API.
+1. Activar **Enable API** y **Enable Legacy REST API** → Guardar. Los scripts usan la API legacy (v1). GLPI 11 la muestra como `api.php/v1`; `apirest.php` también responde.
+2. Activar **Habilitar las credenciales del login** (solo mientras corre el script del paso 4).
+3. Activar **Habilita ingresos con testigos externo** (login con token).
+4. **Añadir un cliente del API**: nombre `n8n`, activo, rangos de IP vacíos, marcar **Regenerar** en el token. El cliente "full access from localhost" que trae GLPI no sirve: N8N llega desde la red Docker, no desde 127.0.0.1.
+5. Copiar el token de aplicación a `GLPI_APP_TOKEN` en `.env`.
 
 ## 4. Cargar categoría, SLA, regla, CMDB y usuario n8n-bot
 
@@ -66,7 +78,7 @@ Crea:
 | SLA (tiempo de resolución) | `SLA Crítico 1h`, `SLA Alta 4h`, `SLA Media 8h`, `SLA Baja 24h` |
 | Regla de negocio | Ticket nuevo con la categoría anterior recibe `SLA Crítico 1h` |
 | CMDB | Servidor `nutrianimales-srv01` (tipo Servidor) y cada contenedor (tipo Contenedor Docker), vinculados en la pestaña de virtualización del servidor y en el análisis de impacto |
-| Usuario | `n8n-bot` con perfil Technician |
+| Usuario | `n8n-bot` con perfil Technician como perfil predeterminado |
 
 Al final imprime los IDs de la categoría y los SLA. Compartirlos con el grupo.
 
@@ -80,11 +92,13 @@ Al final imprime los IDs de la categoría y los SLA. Compartirlos con el grupo.
 bash scripts/verificar_api.sh
 ```
 
-Debe responder OK para Ticket, Change, Problem, ITILCategory, SLA y Computer.
+Debe responder OK para Ticket, Change, Problem, SLA y Computer, con perfil activo Technician.
+
+Si el perfil activo sale como Self-Service: Administración > Usuarios > `n8n-bot` > pestaña Usuario > **Perfil predeterminado = Technician** → Guardar.
 
 ## 6. Cerrar lo temporal
 
-- Desactivar "inicio de sesión con credenciales" en la pestaña API (N8N solo usa tokens).
+- Desactivar "Habilitar las credenciales del login" en la pestaña API. N8N solo usa tokens, y así nadie puede usar la API con un usuario y clave (ISO 27001 A.8, control de acceso). Para volver a correr `glpi_setup.py` hay que activarlo de nuevo.
 - Borrar `GLPI_ADMIN_PASSWORD` de `.env`.
 
 ## Cómo usa N8N la API
