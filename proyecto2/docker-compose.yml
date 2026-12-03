@@ -1,0 +1,59 @@
+# Proyecto II - GLPI (ITSM + CMDB) para NutriAnimales S.A.
+# Corre junto al stack del Proyecto I (Postgres, N8N, Nginx, etc.) en el mismo host.
+# Levantar primero el stack del Proyecto I: GLPI se une a su red nutrianimales-net
+# para que N8N lo alcance como http://nutri_glpi (ver README).
+
+name: nutri_glpi
+
+services:
+  glpi-db:
+    image: mariadb:11.4
+    container_name: nutri_glpi_db
+    restart: unless-stopped
+    environment:
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+      MARIADB_DATABASE: ${GLPI_DB_NAME}
+      MARIADB_USER: ${GLPI_DB_USER}
+      MARIADB_PASSWORD: ${GLPI_DB_PASSWORD}
+      TZ: ${TZ:-America/Costa_Rica}
+    volumes:
+      - glpi_db_data:/var/lib/mysql
+    # Sin "ports": la base de datos no se expone fuera de la red interna.
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [glpi_net]
+
+  glpi:
+    image: glpi/glpi:11.0.13
+    container_name: nutri_glpi
+    restart: unless-stopped
+    depends_on:
+      glpi-db:
+        condition: service_healthy
+    # Solo las variables que GLPI necesita (no se pasa el .env completo
+    # para no meter los tokens de Telegram dentro del contenedor).
+    environment:
+      GLPI_DB_HOST: glpi-db
+      GLPI_DB_PORT: "3306"
+      GLPI_DB_NAME: ${GLPI_DB_NAME}
+      GLPI_DB_USER: ${GLPI_DB_USER}
+      GLPI_DB_PASSWORD: ${GLPI_DB_PASSWORD}
+      TZ: ${TZ:-America/Costa_Rica}
+    volumes:
+      - glpi_data:/var/glpi
+    ports:
+      - "${GLPI_PORT:-8090}:80"   # 8080 ya lo usa nginx del Proyecto I
+    networks: [glpi_net, nutrianimales-net]
+
+volumes:
+  glpi_db_data:
+  glpi_data:
+
+networks:
+  glpi_net:
+    name: nutri_glpi_net
+  nutrianimales-net:
+    external: true   # creada por el docker-compose del Proyecto I
