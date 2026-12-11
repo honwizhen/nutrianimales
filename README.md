@@ -179,10 +179,10 @@ instancia local y el contrato para la prueba de integración.
 No se encontró en el repositorio un contrato GLPI ni un informe separado. Por eso
 los endpoints, nombres de campos, entidades, estados, categorías, filtros, ventana
 vigente y estructura de respuesta GLPI quedan marcados `<..._PENDIENTE>` en el
-workflow y deben sustituirse según el contrato. El método `PATCH` de cierre y el
-tipo genérico de credencial HTTP son provisionales y deben verificarse frente a
-la instancia/contrato. Las credenciales API deben añadirse en n8n Credentials; no
-se incluyen tokens en archivos. Revisa
+workflow y deben sustituirse según el contrato. Los verbos HTTP GET/POST/PATCH y el
+tipo genérico de credencial HTTP son provisionales y deben verificarse frente a la
+instancia/contrato. Las credenciales API deben añadirse en n8n Credentials; no se
+incluyen tokens en archivos. Revisa
 [docs/sshd-integrity/README.md](docs/sshd-integrity/README.md) para configurar
 cron, secretos y baseline.
 

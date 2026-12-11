@@ -100,11 +100,13 @@ No se encontró en el repositorio un contrato GLPI ni una especificación de su
 instancia. Antes de probar los nodos GLPI, completa en n8n los placeholders
 `<NOMBRE_CONTRATO_PENDIENTE>`: nombres de campos, entidades Change/Ticket,
 estados de aprobación/abierto/cierre, categoría crítica, filtros de host/archivo
-y ventana vigente, endpoints, método de cierre, mecanismo de autenticación,
-estructura de respuesta y patrón de URL de la interfaz. Asigna las credenciales
-GLPI desde la sección Credentials de n8n; no escribas tokens en el workflow ni en
-este repositorio. Los nodos GLPI no podrán operar hasta completar esos datos con
-el contrato real.
+y ventana vigente, endpoints, métodos HTTP de consulta/creación/cierre, mecanismo
+de autenticación, estructura de respuesta y patrón de URL de la interfaz. GET,
+POST, PATCH y el tipo genérico de credencial visibles en el workflow son
+provisionales: confírmalos con la instancia/contrato. Asigna las credenciales GLPI
+desde la sección Credentials de n8n; no escribas tokens en el workflow ni en este
+repositorio. Los nodos GLPI no podrán operar hasta completar esos datos con el
+contrato real.
 
 Supuesto operativo: esta configuración inicializa un baseline global para un
 host/archivo monitoreado. Para varios hosts, configura un baseline independiente
