@@ -14,12 +14,12 @@ Stack: PostgreSQL 16, N8N, pgAdmin, Nginx (HTTPS), Loki y Grafana Alloy, todo en
 
 ```bash
 git clone https://github.com/honwizhen/nutrianimales.git && cd nutrianimales
-chmod +x scripts/*.sh
+chmod +x scripts/*.sh script/*.sh
 ./scripts/setup.sh          # .env con contrasenas aleatorias, volumenes chmod 700, certificados
 nano .env                   # agregar GROQ_API_KEY, TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID
 docker compose up -d
 docker compose ps           # 6 servicios en "running"; solo nginx publica puertos
-./scripts/n8n-import.sh     # credenciales desde .env + flujos H1 y H2 activados
+./scripts/n8n-import.sh     # credenciales y workflows de n8n/workflows
 ```
 
 Preparar el host para H1 (una sola vez):
@@ -55,8 +55,11 @@ postgres/init/            se ejecuta una vez al crear el volumen:
   06-baseline.sql           pg_settings_baseline, fn_h5_desviaciones(), hashes MD5 para H2
 loki/loki-config.yaml     almacenamiento local, retencion 30 dias
 alloy/config.alloy        envia /var/log/ufw.log y /var/log/auth.log a Loki
-n8n/workflows/            H1_ufw.json, H2_hash_config.json
+n8n/workflows/            H1_ufw.json, H2_hash_config.json, sshd_integrity_glpi.json
 scripts/                  setup.sh, gen-certs.sh, n8n-import.sh, verify.sh, carga_pgbench.sh, reporte_pgbadger.sh
+script/                   hash_sshd.sh, hash_sshd.env.example, hash_sshd.cron.example
+docs/telegram/            plantillas y pasos de captura C1.png, C2.png, C3.png
+docs/sshd-integrity/      instalación, cron y placeholders GLPI pendientes
 ```
 
 ## Hardening: 12 puntos (seccion 10)
@@ -99,6 +102,94 @@ docker exec -it nutri_postgres psql -U postgres -d nutrianimales_db -c "SELECT f
 Cada alerta queda registrada en `alertas_auditoria` y se envia a Telegram con el formato del enunciado. Los flujos corren cada minuto y ademas tienen un disparador "Probar manualmente" para la demo en vivo. `scripts/n8n-import.sh` se puede repetir: despublica, reimporta y vuelve a publicar.
 
 `fn_h5_desviaciones()` ya compara la configuracion contra `pg_settings_baseline` y detecta reglas md5 en pg_hba; el flujo H5 puede usarla directamente.
+
+## 6. Monitoreo de integridad de `sshd_config`
+
+### Arquitectura
+
+El host calcula SHA-256 de `/etc/ssh/sshd_config` cada cinco minutos. La línea
+base local se protege como archivo root-owned `600`; el script no la envía. El
+evento viaja por HTTPS al Webhook autenticado de n8n. n8n compara contra el
+baseline en static data (inicializado con `SSHD_BASELINE_SHA256`), consulta GLPI
+si hay cambio, actualiza/cierra el Incidente según la decisión y envía la alerta
+Telegram. Cada quince minutos el flujo busca Incidentes críticos abiertos por
+más de una hora y escala C3.
+
+```mermaid
+flowchart LR
+  CFG["/etc/ssh/sshd_config"] --> HASH["hash_sshd.sh"]
+  CRON["cron: cada 5 min"] --> HASH
+  HASH -->|hostname, archivo, hash_actual, timestamp| WEB["Webhook n8n"]
+  WEB --> CMP{"¿Hash igual al baseline?"}
+  CMP -->|Sí| CLOSE["Cerrar Incidente previo si existe"]
+  CMP -->|No| CHANGE{"¿Change aprobado vigente?"}
+  CHANGE -->|Sí| C2["Actualizar baseline + Telegram C2"]
+  CHANGE -->|No| TICKET["Crear Incidente crítico en GLPI"]
+  TICKET --> C1["Telegram C1"]
+  SCHED["Schedule n8n: cada 15 min"] --> QUERY["Buscar Incidentes críticos abiertos > 1 h"]
+  QUERY --> C3["Telegram C3, sin duplicados"]
+  GLPI["GLPI"] <--> CHANGE
+  GLPI <--> TICKET
+  GLPI <--> CLOSE
+  GLPI --> QUERY
+```
+
+### Nodos y decisiones
+
+- **Webhook de hash sshd_config** recibe POST autenticado. El script envía
+  `hostname`, `archivo`, `hash_actual` y `timestamp` ISO-8601; nunca el hash base.
+- **Validar evento y comparar hash** valida los campos y compara SHA-256 con el
+  baseline persistido en static data de n8n, o con `SSHD_BASELINE_SHA256` al iniciar.
+  Si coincide, no genera alerta y termina con HTTP 200. Si difiere, sigue a GLPI.
+- **GLPI - Buscar Change aprobado** consulta por host, archivo y ventana vigente.
+  Si encuentra un Change aprobado, actualiza el baseline, envía C2 y cierra un
+  Incidente anterior si existe. Sin Change aprobado, crea un Incidente crítico y
+  envía C1. Al restaurar el hash al baseline, cierra el Incidente registrado por
+  este workflow.
+- **Cada 15 minutos - escalamiento C3** consulta Incidentes críticos abiertos
+  con antigüedad mayor a una hora. El estado estático `notifiedC3` evita volver a
+  notificar el mismo ID.
+- Las ramas `modo_prueba` y los disparadores manuales C1/C2 y C3 simulan GLPI;
+  Telegram requiere sus Credentials de n8n, pero las pruebas no dependen de GLPI.
+
+### Alertas
+
+| Alerta | Condición | Mensaje |
+|---|---|---|
+| C1 | Cambio detectado sin Change aprobado | Crítica; ID/enlace del Incidente, host, archivo, hash corto y hora. |
+| C2 | Cambio detectado con Change aprobado vigente | Informativa; ID/enlace del Change, host, archivo, hash corto y hora. |
+| C3 | Incidente crítico abierto durante más de 1 hora | Escalamiento; ID/enlace del Incidente y contexto del archivo. |
+
+Las plantillas y el procedimiento para generar las tres alertas y guardar las
+capturas `C1.png`, `C2.png`, `C3.png` están en
+[docs/telegram/README.md](docs/telegram/README.md). Las capturas son evidencia
+pendiente de tomar en la instancia Telegram de demostración.
+
+### Pruebas y limitaciones
+
+Validaciones locales ejecutadas: `bash -n script/hash_sshd.sh`, ShellCheck,
+`jq . n8n/workflows/sshd_integrity_glpi.json`, comprobación del grafo y sintaxis
+JavaScript de nodos Code, simulación aislada de las ramas C1/C2/C3 (incluida la
+deduplicación C3 y el aislamiento de modo prueba), round-trip del escape JSON del
+script, `docker compose config -q` y `git diff --check`. No se ejecutó el script
+en el host monitoreado ni se enviaron mensajes Telegram: esos pasos requieren
+root, el Webhook y las Credentials reales. Los nodos GLPI requieren además una
+instancia local y el contrato para la prueba de integración.
+
+No se encontró en el repositorio un contrato GLPI ni un informe separado. Por eso
+los endpoints, nombres de campos, entidades, estados, categorías, filtros, ventana
+vigente y estructura de respuesta GLPI quedan marcados `<..._PENDIENTE>` en el
+workflow y deben sustituirse según el contrato. El método `PATCH` de cierre y el
+tipo genérico de credencial HTTP son provisionales y deben verificarse frente a
+la instancia/contrato. Las credenciales API deben añadirse en n8n Credentials; no
+se incluyen tokens en archivos. Revisa
+[docs/sshd-integrity/README.md](docs/sshd-integrity/README.md) para configurar
+cron, secretos y baseline.
+
+Supuesto documentado: el baseline de entorno inicializa un único host/archivo;
+cada host adicional necesita un baseline propio. Los intervalos de 5 y 15 minutos
+y las definiciones de C1/C2/C3 siguen los valores de fallback pedidos, al no haber
+definiciones contractuales en el repositorio.
 
 ## Carga con pgbench y reporte con pgBadger
 
