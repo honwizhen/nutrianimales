@@ -1,0 +1,2 @@
+# Ejecución cada 5 minutos. Instalar en /etc/cron.d/hash_sshd
+*/5 * * * * root /ruta/al/repositorio/script/hash_sshd.sh
