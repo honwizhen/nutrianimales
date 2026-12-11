@@ -1,0 +1,1059 @@
+{
+  "id": "nutriSshdIntegrity01",
+  "name": "Integridad de sshd_config - GLPI y Telegram",
+  "active": false,
+  "nodes": [
+    {
+      "id": "sshd-webhook",
+      "name": "Webhook de hash sshd_config",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "sshd-integrity",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "HASH_SSHD_WEBHOOK_CREDENTIAL_ID_PENDIENTE",
+          "name": "Webhook sshd_config - crear en n8n"
+        }
+      }
+    },
+    {
+      "id": "sshd-test-trigger",
+      "name": "Probar alerta C1 o C2 sin GLPI",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        480
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "sshd-test-event",
+      "name": "Evento de prueba C1/C2",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        480
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { hostname: 'host-demo', archivo: '/etc/ssh/sshd_config', hash_base_prueba: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', hash_actual: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', timestamp: new Date().toISOString(), modo_prueba: true, mock_change_aprobado: false, mock_change_id: 'DEMO-CHANGE-C2', mock_ticket_id: 'DEMO-TICKET-C1' } }];"
+      }
+    },
+    {
+      "id": "sshd-compare",
+      "name": "Validar evento y comparar hash",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        280
+      ],
+      "parameters": {
+        "jsCode": "const state = $getWorkflowStaticData('global');\nconst payload = $json.body ?? $json;\nconst required = ['hostname', 'archivo', 'hash_actual', 'timestamp'];\nfor (const key of required) {\n  if (typeof payload[key] !== 'string' || payload[key].length === 0) throw new Error(`Campo requerido ausente o inválido: ${key}`);\n}\nif (!/^[a-fA-F0-9]{64}$/.test(payload.hash_actual)) throw new Error('hash_actual debe ser un SHA-256 hexadecimal de 64 caracteres.');\nif (Number.isNaN(Date.parse(payload.timestamp))) throw new Error('timestamp debe ser una fecha ISO-8601 válida.');\nconst modoPrueba = payload.modo_prueba === true;\nconst baseline = modoPrueba ? (payload.hash_base_prueba || $env.SSHD_BASELINE_SHA256 || state.baselineHash) : (state.baselineHash || $env.SSHD_BASELINE_SHA256 || '');\nif (!baseline || !/^[a-fA-F0-9]{64}$/.test(baseline)) throw new Error('Falta el baseline SHA-256 válido: configura SSHD_BASELINE_SHA256 en n8n; en prueba proporciona hash_base_prueba.');\nif (!state.baselineHash && !modoPrueba) state.baselineHash = baseline;\nconst hashCoincide = payload.hash_actual.toLowerCase() === baseline.toLowerCase();\nif (hashCoincide && !modoPrueba) delete state.lastUnauthorizedHash;\nreturn [{ json: { ...payload, modo_prueba: modoPrueba, baseline_hash: baseline, hash_coincide: hashCoincide, hash_ya_notificado: !modoPrueba && state.lastUnauthorizedHash === payload.hash_actual, incidente_abierto: modoPrueba ? '' : (state.openIncidentId || '') } }];"
+      }
+    },
+    {
+      "id": "sshd-same-hash",
+      "name": "¿Hash coincide con la línea base?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        280
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "sshd-hash-coincide",
+              "leftValue": "={{ $json.hash_coincide }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "sshd-incident-open",
+      "name": "¿Hay incidente abierto que cerrar?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        920,
+        120
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "sshd-incident-exists",
+              "leftValue": "={{ $json.incidente_abierto }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "sshd-test-mode",
+      "name": "¿Modo de prueba?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        920,
+        400
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "sshd-is-test",
+              "leftValue": "={{ $json.modo_prueba }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "sshd-search-change",
+      "name": "GLPI - Buscar Change aprobado",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1160,
+        520
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.GLPI_API_BASE_URL + '/<GLPI_ENDPOINT_SEARCH_CHANGE_PENDIENTE>' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "<GLPI_QUERY_HOST_FIELD_PENDIENTE>",
+              "value": "={{ $json.hostname }}"
+            },
+            {
+              "name": "<GLPI_QUERY_FILE_FIELD_PENDIENTE>",
+              "value": "={{ $json.archivo }}"
+            },
+            {
+              "name": "<GLPI_QUERY_CHANGE_APPROVED_STATE_PENDIENTE>",
+              "value": "<GLPI_CHANGE_APPROVED_VALUE_PENDIENTE>"
+            },
+            {
+              "name": "<GLPI_QUERY_CHANGE_VALID_WINDOW_PENDIENTE>",
+              "value": "={{ $json.timestamp }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "GLPI_API_CREDENTIAL_ID_PENDIENTE",
+          "name": "GLPI API - configurar en n8n"
+        }
+      }
+    },
+    {
+      "id": "sshd-mock-change",
+      "name": "Simular respuesta Change (sin GLPI)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1160,
+        320
+      ],
+      "parameters": {
+        "jsCode": "const event = $('Validar evento y comparar hash').first().json;\nreturn [{ json: { mock_change_aprobado: event.mock_change_aprobado === true, mock_change_id: event.mock_change_id || 'DEMO-CHANGE' } }];"
+      }
+    },
+    {
+      "id": "sshd-normalize-change",
+      "name": "Interpretar Change con campos del contrato",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1400,
+        440
+      ],
+      "parameters": {
+        "jsCode": "const event = $('Validar evento y comparar hash').first().json;\nconst response = $json;\nlet approved;\nlet changeId;\nif (event.modo_prueba) {\n  approved = response.mock_change_aprobado === true;\n  changeId = response.mock_change_id || '';\n} else {\n  const approvedField = '<GLPI_CHANGE_APPROVED_FIELD_PENDIENTE>';\n  const approvedValue = '<GLPI_CHANGE_APPROVED_STATUS_PENDIENTE>';\n  const idField = '<GLPI_CHANGE_ID_FIELD_PENDIENTE>';\n  if (!(approvedField in response) || !(idField in response)) throw new Error('Completa los campos Change del contrato en este nodo.');\n  approved = response[approvedField] === approvedValue;\n  changeId = response[idField];\n}\nreturn [{ json: { ...event, change_aprobado: approved, change_id: String(changeId || '') } }];"
+      }
+    },
+    {
+      "id": "sshd-change-approved",
+      "name": "¿Existe Change aprobado vigente?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1640,
+        440
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "sshd-change-approved",
+              "leftValue": "={{ $json.change_aprobado }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "sshd-update-baseline",
+      "name": "Actualizar baseline por Change aprobado",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1880,
+        320
+      ],
+      "parameters": {
+        "jsCode": "const state = $getWorkflowStaticData('global');\nconst event = $json;\nif (!event.modo_prueba) state.baselineHash = event.hash_actual;\nreturn [{ json: { ...event, alerta: `🟡 C2 - Cambio autorizado\\nHost: ${event.hostname}\\nArchivo: ${event.archivo}\\nHash: ${event.hash_actual.slice(0, 12)}\\nHora: ${event.timestamp}\\nChange: ${event.change_id}\\nEnlace GLPI: ${$env.GLPI_CHANGE_URL_TEMPLATE ? $env.GLPI_CHANGE_URL_TEMPLATE.replace('{id}', encodeURIComponent(event.change_id)) : '<GLPI_CHANGE_URL_PENDIENTE>'}` } }];"
+      }
+    },
+    {
+      "id": "sshd-telegram-c2",
+      "name": "Telegram - C2 cambio autorizado",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2120,
+        240
+      ],
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ $json.alerta }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "nutriTelegram01",
+          "name": "Telegram NutriAnimales"
+        }
+      }
+    },
+    {
+      "id": "sshd-approved-has-incident",
+      "name": "¿Change aprobado con incidente previo?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2120,
+        400
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "sshd-approved-incident",
+              "leftValue": "={{ $json.incidente_abierto }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "sshd-already-reported",
+      "name": "¿Ya se creó Incidente para este hash?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1880,
+        800
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "sshd-hash-already-reported",
+              "leftValue": "={{ $json.hash_ya_notificado }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "sshd-test-create-ticket",
+      "name": "¿Simular creación de incidente?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1880,
+        600
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "sshd-test-ticket",
+              "leftValue": "={{ $json.modo_prueba }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "sshd-mock-ticket",
+      "name": "Simular ID de incidente (sin GLPI)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2120,
+        560
+      ],
+      "parameters": {
+        "jsCode": "const event = $('Interpretar Change con campos del contrato').first().json;\nreturn [{ json: { mock_ticket_id: event.mock_ticket_id || 'DEMO-TICKET-C1' } }];"
+      }
+    },
+    {
+      "id": "sshd-create-ticket",
+      "name": "GLPI - Crear Incidente crítico",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2120,
+        720
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.GLPI_API_BASE_URL + '/<GLPI_ENDPOINT_CREATE_TICKET_PENDIENTE>' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { '<GLPI_TICKET_TITLE_FIELD_PENDIENTE>': 'Cambio no autorizado en sshd_config', '<GLPI_TICKET_CONTENT_FIELD_PENDIENTE>': `Cambio de hash detectado en ${$('Interpretar Change con campos del contrato').first().json.hostname} (${ $('Interpretar Change con campos del contrato').first().json.archivo }); SHA-256 ${$('Interpretar Change con campos del contrato').first().json.hash_actual}.`, '<GLPI_TICKET_CATEGORY_FIELD_PENDIENTE>': '<GLPI_CRITICAL_CATEGORY_VALUE_PENDIENTE>', '<GLPI_TICKET_PRIORITY_FIELD_PENDIENTE>': '<GLPI_CRITICAL_PRIORITY_VALUE_PENDIENTE>' } }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "GLPI_API_CREDENTIAL_ID_PENDIENTE",
+          "name": "GLPI API - configurar en n8n"
+        }
+      }
+    },
+    {
+      "id": "sshd-build-c1",
+      "name": "Preparar alerta C1 e incidente",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2360,
+        640
+      ],
+      "parameters": {
+        "jsCode": "const event = $('Interpretar Change con campos del contrato').first().json;\nconst test = event.modo_prueba;\nconst response = $json;\nlet incidentId;\nif (test) {\n  incidentId = response.mock_ticket_id;\n} else {\n  const idField = '<GLPI_TICKET_ID_FIELD_PENDIENTE>';\n  if (!(idField in response)) throw new Error('Completa el campo ID de Incidente del contrato en este nodo.');\n  incidentId = response[idField];\n}\nif (!incidentId) throw new Error('GLPI no devolvió un ID de Incidente.');\nif (!test) {\n  const state = $getWorkflowStaticData('global');\n  state.openIncidentId = String(incidentId);\n  state.lastUnauthorizedHash = event.hash_actual;\n}\nconst link = $env.GLPI_TICKET_URL_TEMPLATE ? $env.GLPI_TICKET_URL_TEMPLATE.replace('{id}', encodeURIComponent(String(incidentId))) : '<GLPI_TICKET_URL_PENDIENTE>';\nreturn [{ json: { ...event, incidente_id: String(incidentId), alerta: `🔴 C1 - Cambio detectado SIN Change aprobado (crítico)\\nHost: ${event.hostname}\\nArchivo: ${event.archivo}\\nHash: ${event.hash_actual.slice(0, 12)}\\nHora: ${event.timestamp}\\nIncidente: ${incidentId}\\nEnlace GLPI: ${link}` } }];"
+      }
+    },
+    {
+      "id": "sshd-telegram-c1",
+      "name": "Telegram - C1 cambio no autorizado",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2600,
+        640
+      ],
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ $json.alerta }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "nutriTelegram01",
+          "name": "Telegram NutriAnimales"
+        }
+      }
+    },
+    {
+      "id": "sshd-close-restored",
+      "name": "GLPI - Cerrar Incidente al restaurar baseline",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1160,
+        80
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $env.GLPI_API_BASE_URL + '/<GLPI_ENDPOINT_UPDATE_TICKET_PENDIENTE>/' + encodeURIComponent($json.incidente_abierto) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { '<GLPI_TICKET_STATUS_FIELD_PENDIENTE>': '<GLPI_TICKET_CLOSED_STATUS_PENDIENTE>' } }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "GLPI_API_CREDENTIAL_ID_PENDIENTE",
+          "name": "GLPI API - configurar en n8n"
+        }
+      }
+    },
+    {
+      "id": "sshd-close-approved",
+      "name": "GLPI - Cerrar Incidente por Change aprobado",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2360,
+        400
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $env.GLPI_API_BASE_URL + '/<GLPI_ENDPOINT_UPDATE_TICKET_PENDIENTE>/' + encodeURIComponent($json.incidente_abierto) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { '<GLPI_TICKET_STATUS_FIELD_PENDIENTE>': '<GLPI_TICKET_CLOSED_STATUS_PENDIENTE>' } }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "GLPI_API_CREDENTIAL_ID_PENDIENTE",
+          "name": "GLPI API - configurar en n8n"
+        }
+      }
+    },
+    {
+      "id": "sshd-clear-incident",
+      "name": "Limpiar incidente cerrado",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1400,
+        80
+      ],
+      "parameters": {
+        "jsCode": "const state = $getWorkflowStaticData('global');\ndelete state.openIncidentId;\nreturn $input.all();"
+      }
+    },
+    {
+      "id": "sshd-schedule-c3",
+      "name": "Cada 15 minutos - escalamiento C3",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        960
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sshd-query-c3",
+      "name": "GLPI - Consultar Incidentes críticos abiertos > 1 h",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        960
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.GLPI_API_BASE_URL + '/<GLPI_ENDPOINT_SEARCH_TICKET_PENDIENTE>' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "<GLPI_QUERY_TICKET_STATUS_FIELD_PENDIENTE>",
+              "value": "<GLPI_TICKET_OPEN_STATUS_PENDIENTE>"
+            },
+            {
+              "name": "<GLPI_QUERY_TICKET_PRIORITY_FIELD_PENDIENTE>",
+              "value": "<GLPI_CRITICAL_PRIORITY_VALUE_PENDIENTE>"
+            },
+            {
+              "name": "<GLPI_QUERY_TICKET_CREATED_BEFORE_FIELD_PENDIENTE>",
+              "value": "={{ new Date(Date.now() - 60 * 60 * 1000).toISOString() }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "GLPI_API_CREDENTIAL_ID_PENDIENTE",
+          "name": "GLPI API - configurar en n8n"
+        }
+      }
+    },
+    {
+      "id": "sshd-test-c3-trigger",
+      "name": "Probar alerta C3 sin GLPI",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        1200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "sshd-test-c3-event",
+      "name": "Incidente crítico de prueba C3",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        1200
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { modo_prueba: true, id_incidente: 'DEMO-TICKET-C3', hostname: 'host-demo', archivo: '/etc/ssh/sshd_config', hash_actual: 'cccccccccccccccc', fecha_apertura: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString() } }];"
+      }
+    },
+    {
+      "id": "sshd-format-c3",
+      "name": "Filtrar duplicados y preparar C3",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        1080
+      ],
+      "parameters": {
+        "jsCode": "const state = $getWorkflowStaticData('global');\nstate.notifiedC3 = state.notifiedC3 || {};\nconst input = $input.all();\nlet incidents;\nif (input.length === 1 && input[0].json.modo_prueba === true) {\n  incidents = input.map(item => item.json);\n} else {\n  const listField = '<GLPI_TICKET_LIST_FIELD_PENDIENTE>';\n  const result = input[0]?.json;\n  if (!result || !Array.isArray(result[listField])) throw new Error('Completa el campo de lista de Incidentes del contrato en este nodo.');\n  incidents = result[listField].map(ticket => ({\n    id_incidente: ticket['<GLPI_TICKET_ID_FIELD_PENDIENTE>'],\n    hostname: ticket['<GLPI_TICKET_HOST_FIELD_PENDIENTE>'],\n    archivo: ticket['<GLPI_TICKET_FILE_FIELD_PENDIENTE>'],\n    hash_actual: ticket['<GLPI_TICKET_HASH_FIELD_PENDIENTE>'],\n    fecha_apertura: ticket['<GLPI_TICKET_OPENED_AT_FIELD_PENDIENTE>']\n  }));\n}\nconst now = Date.now();\nconst output = [];\nfor (const ticket of incidents) {\n  const id = String(ticket.id_incidente || '');\n  const openedAt = Date.parse(ticket.fecha_apertura || '');\n  if (!id || Number.isNaN(openedAt) || now - openedAt <= 60 * 60 * 1000) continue;\n  if (state.notifiedC3[id]) continue;\n  output.push({ json: { ...ticket, incidente_id: id, alerta: `🚨 C3 - Escalamiento: Incidente crítico abierto por más de 1 hora\\nHost: ${ticket.hostname || '<HOST_PENDIENTE>'}\\nArchivo: ${ticket.archivo || '<ARCHIVO_PENDIENTE>'}\\nHash: ${String(ticket.hash_actual || '<HASH_PENDIENTE>').slice(0, 12)}\\nHora: ${new Date(now).toISOString()}\\nIncidente: ${id}\\nEnlace GLPI: ${$env.GLPI_TICKET_URL_TEMPLATE ? $env.GLPI_TICKET_URL_TEMPLATE.replace('{id}', encodeURIComponent(id)) : '<GLPI_TICKET_URL_PENDIENTE>'}` } });\n}\nreturn output;"
+      }
+    },
+    {
+      "id": "sshd-telegram-c3",
+      "name": "Telegram - C3 escalamiento",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        760,
+        1080
+      ],
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ $json.alerta }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "nutriTelegram01",
+          "name": "Telegram NutriAnimales"
+        }
+      }
+    },
+    {
+      "id": "sshd-mark-c3",
+      "name": "Registrar C3 notificados",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1000,
+        1080
+      ],
+      "parameters": {
+        "jsCode": "const state = $getWorkflowStaticData('global');\nstate.notifiedC3 = state.notifiedC3 || {};\nfor (const item of $('Filtrar duplicados y preparar C3').all()) state.notifiedC3[item.json.incidente_id] = true;\nreturn $input.all();"
+      }
+    },
+    {
+      "id": "sshd-note-contract",
+      "name": "Nota - Contrato GLPI pendiente",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        920,
+        -320
+      ],
+      "parameters": {
+        "content": "## Completar según el contrato GLPI\nNo se encontró contrato GLPI en el repositorio. Reemplaza cada `<..._PENDIENTE>` con nombres de entidades, campos, estados, categorías, filtros, endpoints y respuesta definidos por el contrato. Asigna las credenciales GLPI y Webhook desde Credentials de n8n. No hay tokens en el JSON.",
+        "height": 220,
+        "width": 480,
+        "color": 5
+      }
+    },
+    {
+      "id": "sshd-note-test",
+      "name": "Nota - Modo de prueba",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        640
+      ],
+      "parameters": {
+        "content": "## Prueba sin GLPI\nWebhook/manual C1-C2 aceptan `modo_prueba: true` y `mock_change_aprobado`; C3 tiene un disparador manual propio. Estos caminos simulan las respuestas de GLPI. Configura Telegram Credentials para enviar las alertas.",
+        "height": 180,
+        "width": 480,
+        "color": 4
+      }
+    },
+    {
+      "id": "sshd-note-baseline",
+      "name": "Nota - Baseline",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        440,
+        -80
+      ],
+      "parameters": {
+        "content": "## Baseline\nEl script no envía el hash base. La primera comparación toma `SSHD_BASELINE_SHA256` del entorno n8n y después usa static data del workflow. Un Change aprobado actualiza el baseline. Un hash coincidente puede cerrar el incidente registrado por este flujo.",
+        "height": 160,
+        "width": 460,
+        "color": 6
+      }
+    }
+  ],
+  "connections": {
+    "Webhook de hash sshd_config": {
+      "main": [
+        [
+          {
+            "node": "Validar evento y comparar hash",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Probar alerta C1 o C2 sin GLPI": {
+      "main": [
+        [
+          {
+            "node": "Evento de prueba C1/C2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evento de prueba C1/C2": {
+      "main": [
+        [
+          {
+            "node": "Validar evento y comparar hash",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar evento y comparar hash": {
+      "main": [
+        [
+          {
+            "node": "¿Hash coincide con la línea base?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Hash coincide con la línea base?": {
+      "main": [
+        [
+          {
+            "node": "¿Hay incidente abierto que cerrar?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "¿Modo de prueba?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Hay incidente abierto que cerrar?": {
+      "main": [
+        [
+          {
+            "node": "GLPI - Cerrar Incidente al restaurar baseline",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "¿Modo de prueba?": {
+      "main": [
+        [
+          {
+            "node": "Simular respuesta Change (sin GLPI)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "GLPI - Buscar Change aprobado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GLPI - Buscar Change aprobado": {
+      "main": [
+        [
+          {
+            "node": "Interpretar Change con campos del contrato",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simular respuesta Change (sin GLPI)": {
+      "main": [
+        [
+          {
+            "node": "Interpretar Change con campos del contrato",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Interpretar Change con campos del contrato": {
+      "main": [
+        [
+          {
+            "node": "¿Existe Change aprobado vigente?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Existe Change aprobado vigente?": {
+      "main": [
+        [
+          {
+            "node": "Actualizar baseline por Change aprobado",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "¿Ya se creó Incidente para este hash?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Ya se creó Incidente para este hash?": {
+      "main": [
+        [],
+        [
+          {
+            "node": "¿Simular creación de incidente?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Actualizar baseline por Change aprobado": {
+      "main": [
+        [
+          {
+            "node": "Telegram - C2 cambio autorizado",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "¿Change aprobado con incidente previo?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Change aprobado con incidente previo?": {
+      "main": [
+        [
+          {
+            "node": "GLPI - Cerrar Incidente por Change aprobado",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "¿Simular creación de incidente?": {
+      "main": [
+        [
+          {
+            "node": "Simular ID de incidente (sin GLPI)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "GLPI - Crear Incidente crítico",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simular ID de incidente (sin GLPI)": {
+      "main": [
+        [
+          {
+            "node": "Preparar alerta C1 e incidente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GLPI - Crear Incidente crítico": {
+      "main": [
+        [
+          {
+            "node": "Preparar alerta C1 e incidente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar alerta C1 e incidente": {
+      "main": [
+        [
+          {
+            "node": "Telegram - C1 cambio no autorizado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GLPI - Cerrar Incidente al restaurar baseline": {
+      "main": [
+        [
+          {
+            "node": "Limpiar incidente cerrado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GLPI - Cerrar Incidente por Change aprobado": {
+      "main": [
+        [
+          {
+            "node": "Limpiar incidente cerrado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cada 15 minutos - escalamiento C3": {
+      "main": [
+        [
+          {
+            "node": "GLPI - Consultar Incidentes críticos abiertos > 1 h",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GLPI - Consultar Incidentes críticos abiertos > 1 h": {
+      "main": [
+        [
+          {
+            "node": "Filtrar duplicados y preparar C3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Probar alerta C3 sin GLPI": {
+      "main": [
+        [
+          {
+            "node": "Incidente crítico de prueba C3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Incidente crítico de prueba C3": {
+      "main": [
+        [
+          {
+            "node": "Filtrar duplicados y preparar C3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filtrar duplicados y preparar C3": {
+      "main": [
+        [
+          {
+            "node": "Telegram - C3 escalamiento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram - C3 escalamiento": {
+      "main": [
+        [
+          {
+            "node": "Registrar C3 notificados",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Costa_Rica",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all"
+  },
+  "pinData": {},
+  "tags": []
+}
