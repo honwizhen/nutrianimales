@@ -40,6 +40,7 @@ HASH_SSHD_CURL_CONNECT_TIMEOUT="${HASH_SSHD_CURL_CONNECT_TIMEOUT:-5}"
 HASH_SSHD_CURL_MAX_TIME="${HASH_SSHD_CURL_MAX_TIME:-20}"
 HASH_SSHD_CURL_RETRIES="${HASH_SSHD_CURL_RETRIES:-3}"
 HASH_SSHD_CURL_RETRY_DELAY="${HASH_SSHD_CURL_RETRY_DELAY:-2}"
+HASH_SSHD_ENVIRONMENT="${HASH_SSHD_ENVIRONMENT:-production}"
 HASH_SSHD_TEST_MODE="${HASH_SSHD_TEST_MODE:-false}"
 HASH_SSHD_TEST_CHANGE_APPROVED="${HASH_SSHD_TEST_CHANGE_APPROVED:-false}"
 
@@ -85,6 +86,10 @@ done
 if [[ "$HASH_SSHD_TEST_MODE" != true && "$HASH_SSHD_TEST_MODE" != false ]] \
   || [[ "$HASH_SSHD_TEST_CHANGE_APPROVED" != true && "$HASH_SSHD_TEST_CHANGE_APPROVED" != false ]]; then
   printf 'ERROR: HASH_SSHD_TEST_MODE y HASH_SSHD_TEST_CHANGE_APPROVED solo aceptan true o false.\n' >&2
+  exit 1
+fi
+if [[ "$HASH_SSHD_ENVIRONMENT" != production && "$HASH_SSHD_ENVIRONMENT" != test ]]; then
+  printf 'ERROR: HASH_SSHD_ENVIRONMENT solo acepta production o test.\n' >&2
   exit 1
 fi
 
@@ -175,7 +180,7 @@ payload=$(printf '{"hostname":"%s","archivo":"%s","hash_actual":"%s","timestamp"
   "$(json_escape "$SSHD_CONFIG_FILE")" \
   "$hash_actual" \
   "$(json_escape "$timestamp")")
-if [[ "$HASH_SSHD_TEST_MODE" == true ]]; then
+if [[ "$HASH_SSHD_ENVIRONMENT" == test && "$HASH_SSHD_TEST_MODE" == true ]]; then
   payload=${payload%?}
   payload+=$(printf ',"modo_prueba":true,"mock_change_aprobado":%s,"mock_change_id":"DEMO-CHANGE-C2","mock_ticket_id":"DEMO-TICKET-C1"}' \
     "$HASH_SSHD_TEST_CHANGE_APPROVED")

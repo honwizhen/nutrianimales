@@ -12,6 +12,11 @@
 4. Completa el baseline n8n y activa el workflow para probar el Webhook. Las ramas
    de GLPI requieren los placeholders del contrato y no se usan en las pruebas de
    esta guía.
+5. Para los disparadores/mock C1, C2 y C3, configura
+   `HASH_SSHD_ENVIRONMENT=test` en el `.env` de una instancia aislada, recrea n8n
+   para cargarlo y ejecuta las pruebas ahí. Restablece `production` después. En
+   producción el valor por defecto es `production`; los datos de prueba no deben
+   habilitarse allí.
 
 ## Plantillas
 
