@@ -105,15 +105,15 @@ Cada alerta queda registrada en `alertas_auditoria` y se envia a Telegram con el
 
 ## 6. Monitoreo de integridad de `sshd_config`
 
-### Arquitectura
+### 6.1 Arquitectura
 
 El host calcula SHA-256 de `/etc/ssh/sshd_config` cada cinco minutos. La línea
 base local se protege como archivo root-owned `600`; el script no la envía. El
-evento viaja por HTTPS al Webhook autenticado de n8n. n8n compara contra el
-baseline en static data (inicializado con `SSHD_BASELINE_SHA256`), consulta GLPI
-si hay cambio, actualiza/cierra el Incidente según la decisión y envía la alerta
-Telegram. Cada quince minutos el flujo busca Incidentes críticos abiertos por
-más de una hora y escala C3.
+evento viaja por HTTPS al Webhook autenticado de n8n. n8n consulta su static data
+por `hostname:archivo`; `SSHD_BASELINE_SHA256` solo inicializa el registro, y un
+Change aprobado actualiza la static data directamente. n8n consulta GLPI para
+clasificar cambios, crea/cierra Incidentes y envía alertas Telegram. Cada quince
+minutos busca Incidentes críticos abiertos por más de una hora y escala C3.
 
 ```mermaid
 flowchart LR
@@ -134,27 +134,107 @@ flowchart LR
   GLPI --> QUERY
 ```
 
-### Nodos y decisiones
+### 6.2 Nodos y decisiones
 
-- **Webhook de hash sshd_config** recibe POST autenticado. El script envía
-  `hostname`, `archivo`, `hash_actual` y `timestamp` ISO-8601; nunca el hash base.
-  La respuesta se emite al terminar el workflow: un hash coincidente termina con
-  HTTP 200 y un fallo aguas abajo no se confirma como aceptación inmediata.
-- **Validar evento y comparar hash** valida los campos y compara SHA-256 con el
-  baseline persistido en static data de n8n, o con `SSHD_BASELINE_SHA256` al iniciar.
-  Si coincide, no genera alerta y termina con HTTP 200. Si difiere, sigue a GLPI.
-- **GLPI - Buscar Change aprobado** consulta por host, archivo y ventana vigente.
-  Si encuentra un Change aprobado, actualiza el baseline, envía C2 y cierra un
-  Incidente anterior si existe. Sin Change aprobado, crea un Incidente crítico y
-  envía C1. Al restaurar el hash al baseline, cierra el Incidente registrado por
-  este workflow.
-- **Cada 15 minutos - escalamiento C3** consulta Incidentes críticos abiertos
-  con antigüedad mayor a una hora. El estado estático `notifiedC3` evita volver a
-  notificar el mismo ID.
-- Las ramas `modo_prueba` y los disparadores manuales C1/C2 y C3 simulan GLPI;
-  Telegram requiere sus Credentials de n8n, pero las pruebas no dependen de GLPI.
+Los 33 nodos del workflow se agrupan por función:
 
-### Alertas
+#### 6.2.1 Recepción, validación y comparación (7 nodos)
+
+1. **Webhook de hash sshd_config** — recibe el POST autenticado con `hostname`,
+   `archivo`, `hash_actual` y `timestamp`; responde al finalizar el flujo.
+2. **Probar alerta C1 o C2 sin GLPI** — disparador manual para pruebas aisladas.
+3. **Evento de prueba C1/C2** — emite hashes e IDs ficticios solo si
+   `HASH_SSHD_ENVIRONMENT=test`.
+4. **Validar evento y comparar hash** — valida campos y SHA-256; lee
+   `staticData.global.sshdBaselines[hostname:archivo]`.
+5. **¿Hash coincide con la línea base?** — si coincide, evita alertas; si difiere,
+   conduce a la consulta de Change.
+6. **¿Hay incidente abierto que cerrar?** — en la rama coincidente detecta el
+   Incidente registrado que debe cerrarse.
+7. **¿Modo de prueba?** — permite usar respuestas mock solo con entorno explícito
+   de prueba; de lo contrario, se consulta GLPI.
+
+#### 6.2.2 Consulta de Change y ruta autorizada C2 (7 nodos)
+
+8. **GLPI - Buscar Change aprobado** — HTTP Request con placeholders para host,
+   archivo, estado aprobado y ventana vigente.
+9. **Simular respuesta Change (sin GLPI)** — reproduce el resultado mock C1/C2.
+10. **Interpretar Change con campos del contrato** — normaliza ID y estado; los
+    nombres contractuales faltantes están marcados como pendientes.
+11. **¿Existe Change aprobado vigente?** — separa C2 de la ruta crítica C1.
+12. **Actualizar baseline por Change aprobado** — en C2 actualiza el estado
+    persistente `staticData.global.sshdBaselines[hostname:archivo]`.
+13. **Telegram - C2 cambio autorizado** — envía la alerta informativa.
+14. **¿Change aprobado con incidente previo?** — detecta si debe cerrar un
+    Incidente que había quedado abierto.
+
+#### 6.2.3 Ruta crítica C1 (6 nodos)
+
+15. **¿Ya se creó Incidente para este hash?** — evita crear repetidamente un
+    Incidente por el mismo hash no autorizado.
+16. **¿Simular creación de incidente?** — desvía al mock en entorno test.
+17. **Simular ID de incidente (sin GLPI)** — aporta un ID ficticio para probar
+    Telegram C1.
+18. **GLPI - Crear Incidente crítico** — HTTP Request con placeholders de campos,
+    categoría y prioridad.
+19. **Preparar alerta C1 e incidente** — resuelve el ID y arma el mensaje con host,
+    archivo, hash corto, hora y enlace.
+20. **Telegram - C1 cambio no autorizado** — envía la alerta crítica.
+
+#### 6.2.4 Cierre y limpieza (3 nodos)
+
+21. **GLPI - Cerrar Incidente al restaurar baseline** — actualiza el Incidente
+    cuando vuelve el hash esperado.
+22. **GLPI - Cerrar Incidente por Change aprobado** — cierra el Incidente previo
+    cuando aparece una autorización vigente.
+23. **Limpiar incidente cerrado** — elimina el ID de static data tras el cierre.
+
+#### 6.2.5 Escalamiento C3 (7 nodos)
+
+24. **Cada 15 minutos - escalamiento C3** — dispara la revisión programada.
+25. **GLPI - Consultar Incidentes críticos abiertos > 1 h** — busca los Incidentes
+    según estado, prioridad y antigüedad contractuales.
+26. **Probar alerta C3 sin GLPI** — disparador manual.
+27. **Incidente crítico de prueba C3** — crea un incidente ficticio solo en entorno
+    test explícito.
+28. **Filtrar duplicados y preparar C3** — aplica el umbral de una hora, adapta
+    campos de GLPI y filtra IDs ya notificados.
+29. **Telegram - C3 escalamiento** — envía la alerta de escalamiento.
+30. **Registrar C3 notificados** — persiste el ID después de enviar Telegram para
+    evitar duplicados.
+
+#### 6.2.6 Notas del workflow (3 nodos)
+
+31. **Nota - Contrato GLPI pendiente** — documenta los campos que deben completarse.
+32. **Nota - Modo de prueba** — recuerda el marcador de entorno requerido.
+33. **Nota - Baseline** — describe el origen y precedencia de la static data.
+
+### 6.3 Lógica de decisión y persistencia
+
+- `SSHD_BASELINE_SHA256` es únicamente un **valor inicial**. En la primera
+  ejecución válida se copia a `staticData.global.sshdBaselines`, indexado por
+  `hostname:archivo`. Al actualizar desde la versión anterior, el valor escalar
+  `baselineHash` se migra a ese mapa. Las comparaciones siguientes leen primero
+  static data.
+- En C2, **Actualizar baseline por Change aprobado** escribe `hash_actual` en
+  static data. No intenta modificar el `.env` ni una variable de entorno. n8n
+  persiste el static data al completar con éxito una ejecución del workflow activo;
+  mantén el workflow activo para conservar el cambio.
+- Si el hash coincide, no se envía alerta. Si se restaura después de un C1, el flujo
+  cierra el Incidente guardado. Sin Change aprobado, crea un Incidente crítico C1;
+  con Change aprobado vigente, actualiza baseline y envía C2.
+- C3 se evalúa cada 15 minutos para Incidentes críticos abiertos por más de una
+  hora. `notifiedC3` se actualiza después del envío para evitar notificaciones
+  repetidas.
+- Las banderas de prueba del script tienen valor predeterminado `false`. Solo se
+  añaden datos mock si coinciden `HASH_SSHD_ENVIRONMENT=test` y
+  `HASH_SSHD_TEST_MODE=true`; `HASH_SSHD_TEST_CHANGE_APPROVED` solo decide la rama
+  mock C1/C2 bajo esas mismas condiciones. n8n también exige
+  `HASH_SSHD_ENVIRONMENT=test`. En producción, el marcador por defecto es
+  `production`, los nodos de prueba manuales no emiten eventos y un `modo_prueba`
+  recibido no activa mocks.
+
+### 6.4 Definición de alertas
 
 | Alerta | Condición | Mensaje |
 |---|---|---|
@@ -162,36 +242,48 @@ flowchart LR
 | C2 | Cambio detectado con Change aprobado vigente | Informativa; ID/enlace del Change, host, archivo, hash corto y hora. |
 | C3 | Incidente crítico abierto durante más de 1 hora | Escalamiento; ID/enlace del Incidente y contexto del archivo. |
 
-Las plantillas y el procedimiento para generar las tres alertas y guardar las
-capturas `C1.png`, `C2.png`, `C3.png` están en
-[docs/telegram/README.md](docs/telegram/README.md). Las capturas son evidencia
-pendiente de tomar en la instancia Telegram de demostración.
+### 6.5 Evidencias
 
-### Pruebas y limitaciones
+Las evidencias Telegram deben guardarse en `docs/telegram/C1.png`,
+`docs/telegram/C2.png` y `docs/telegram/C3.png`, respectivamente. Están pendientes
+de captura con el bot/chat de demostración; no se afirman como existentes. El
+procedimiento para generarlas está en
+[docs/telegram/README.md](docs/telegram/README.md).
 
-Validaciones locales ejecutadas: `bash -n script/hash_sshd.sh`, ShellCheck,
-`jq . n8n/workflows/sshd_integrity_glpi.json`, comprobación del grafo y sintaxis
-JavaScript de nodos Code, simulación aislada de las ramas C1/C2/C3 (incluida la
-deduplicación C3 y el aislamiento de modo prueba), round-trip del escape JSON del
-script, `docker compose config -q` y `git diff --check`. No se ejecutó el script
-en el host monitoreado ni se enviaron mensajes Telegram: esos pasos requieren
-root, el Webhook y las Credentials reales. Los nodos GLPI requieren además una
-instancia local y el contrato para la prueba de integración.
+### 6.6 Pruebas realizadas
 
-No se encontró en el repositorio un contrato GLPI ni un informe separado. Por eso
-los endpoints, nombres de campos, entidades, estados, categorías, filtros, ventana
-vigente y estructura de respuesta GLPI quedan marcados `<..._PENDIENTE>` en el
-workflow y deben sustituirse según el contrato. Los verbos HTTP GET/POST/PATCH y el
-tipo genérico de credencial HTTP son provisionales y deben verificarse frente a la
-instancia/contrato. Las credenciales API deben añadirse en n8n Credentials; no se
-incluyen tokens en archivos. Revisa
-[docs/sshd-integrity/README.md](docs/sshd-integrity/README.md) para configurar
-cron, secretos y baseline.
+Se ejecutaron `bash -n script/hash_sshd.sh`, ShellCheck, `jq` sobre el workflow,
+validación de nombres/conexiones de los 33 nodos y sintaxis JavaScript de nodos
+Code. Una simulación aislada verificó C1/C2/C3, deduplicación C3, actualización
+del baseline en static data por C2, precedencia sobre el seed de entorno y que
+los mocks/banderas de prueba no actúan sin `HASH_SSHD_ENVIRONMENT=test`.
+También pasaron el round-trip del escape JSON, `docker compose config -q` y
+`git diff --check`. Las simulaciones no equivalen a importar/ejecutar el workflow
+en una instancia n8n real.
 
-Supuesto documentado: el baseline de entorno inicializa un único host/archivo;
-cada host adicional necesita un baseline propio. Los intervalos de 5 y 15 minutos
-y las definiciones de C1/C2/C3 siguen los valores de fallback pedidos, al no haber
-definiciones contractuales en el repositorio.
+No se ejecutó el script con root en el host monitoreado, ni se contactó el Webhook
+real o Telegram; tampoco se importó/activó en n8n. Las alertas y capturas reales
+siguen pendientes. GLPI no se probó.
+
+### 6.7 Supuestos y limitaciones
+
+- No se encontró un informe separado ni contrato GLPI en el repositorio. Los nodos
+  GLPI están estructurados, pero endpoints, entidades Change/Ticket, nombres de
+  campos, estados, categorías, filtros, ventana vigente, respuestas, autenticación
+  y métodos HTTP quedan pendientes de la especificación real. Reemplaza cada
+  `<..._PENDIENTE>` y configura credenciales en n8n Credentials antes de integrar.
+- `SSHD_BASELINE_SHA256` inicializa un host/archivo; otros hosts requieren su
+  baseline inicial propio. El estado de incidente de este flujo supone un objetivo
+  monitoreado por instancia.
+- Los intervalos de 5 y 15 minutos, y los significados C1/C2/C3, usan los valores
+  de fallback solicitados porque el contrato no los define. Los métodos GET/POST/
+  PATCH y la credencial HTTP genérica son provisionales.
+- Las pruebas Telegram/GLPI y las capturas dependen de las instancias/credenciales
+  del usuario. La configuración de prueba `HASH_SSHD_ENVIRONMENT=test` debe usarse
+  en una instancia aislada y volver a `production` al terminar.
+
+Para instalar el script y cron, configurar credenciales o ejecutar el recorrido de
+prueba, consulta [docs/sshd-integrity/README.md](docs/sshd-integrity/README.md).
 
 ## Carga con pgbench y reporte con pgBadger
 
