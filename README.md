@@ -138,6 +138,8 @@ flowchart LR
 
 - **Webhook de hash sshd_config** recibe POST autenticado. El script envía
   `hostname`, `archivo`, `hash_actual` y `timestamp` ISO-8601; nunca el hash base.
+  La respuesta se emite al terminar el workflow: un hash coincidente termina con
+  HTTP 200 y un fallo aguas abajo no se confirma como aceptación inmediata.
 - **Validar evento y comparar hash** valida los campos y compara SHA-256 con el
   baseline persistido en static data de n8n, o con `SSHD_BASELINE_SHA256` al iniciar.
   Si coincide, no genera alerta y termina con HTTP 200. Si difiere, sigue a GLPI.

@@ -16,7 +16,8 @@
         "httpMethod": "POST",
         "path": "sshd-integrity",
         "authentication": "headerAuth",
-        "responseMode": "onReceived",
+        "responseMode": "lastNode",
+        "responseData": "firstEntryJson",
         "options": {}
       },
       "credentials": {

@@ -22,6 +22,9 @@ no la reemplazan. `--init` la regenera deliberadamente. El hash base permanece e
 el host y no se envía en el payload. El evento contiene `hostname`, `archivo`,
 `hash_actual` y `timestamp` en UTC ISO-8601.
 
+El Webhook responde al terminar el flujo: un evento sin cambio obtiene HTTP 200;
+los errores durante GLPI/Telegram no se confirman como aceptados inmediatamente.
+
 ## Cron
 
 Edita `script/hash_sshd.cron.example`: sustituye `/ruta/al/repositorio` por la ruta
