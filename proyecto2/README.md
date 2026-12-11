@@ -105,7 +105,7 @@ Si el perfil activo sale como Self-Service: Administración > Usuarios > `n8n-bo
 
 N8N está en la misma red Docker (`nutrianimales-net`), así que dentro de N8N la URL es `http://nutri_glpi` (puerto 80 interno). `localhost` no sirve dentro del contenedor.
 
-Para leer los tokens con `$env` en los flujos, agregar `GLPI_APP_TOKEN` y `GLPI_USER_TOKEN` al bloque `environment` de `n8n` en el `docker-compose.yml` del Proyecto I (igual que `TELEGRAM_BOT_TOKEN`) y en el `.env` de la raíz.
+El Proyecto I tiene `N8N_BLOCK_ENV_ACCESS_IN_NODE=true`, así que los flujos no pueden leer `$env`. Los tokens llegan a N8N como credenciales: se ponen `GLPI_APP_TOKEN` y `GLPI_USER_TOKEN` en el `.env` de la raíz y `scripts/n8n-import.sh` crea las credenciales (sección 7).
 
 ```bash
 # 1. Abrir sesión
@@ -126,3 +126,76 @@ La regla de negocio asigna el SLA al crear el ticket. N8N también puede enviar 
 - Ficha del servidor `nutrianimales-srv01`: pestañas de virtualización y análisis de impacto
 - Configuración > General > API con el cliente `n8n` activo
 - Administración > Reglas > Reglas de negocio para tickets con la regla del SLA
+
+## 7. Automatización: `hash_sshd.sh`, N8N y alertas C1 a C3
+
+Archivos: `script/hash_sshd.sh` (con `hash_sshd.env.example` y `hash_sshd.cron.example`) y `n8n_workflow.json`.
+
+### Flujo
+
+```
+hash_sshd.sh ──POST /webhook/hash-sshd──► N8N ──API REST──► GLPI
+  {hash_sshd, timestamp, host}             │
+                                           └──────────────► Telegram (C1, C2, C3)
+```
+
+| Situación | Qué hace N8N |
+|---|---|
+| Primer envío o `hash_sshd.sh --baseline` | Guarda el hash como línea base y avisa por Telegram |
+| Hash distinto y **sin** Change aprobado | Crea el incidente en GLPI (título del contrato, hash en la descripción, categoría 2, prioridad 6, SLA Crítico 1h) y envía **C1** y **C2** con el número de ticket |
+| Hash distinto con Change aprobado | Solo **C1** informativa con el número del Change; no crea incidente |
+| Hash distinto y ya hay incidente abierto | Nada (evita duplicados cada 5 minutos) |
+| Hash igual a la línea base y hay incidente abierto | Registra una solución, cierra el incidente (estado 6) y avisa por Telegram |
+| Cada 5 minutos | Busca incidentes con prioridad 6 abiertos más de `c3_umbral_minutos` (o con el SLA vencido), envía **C3** una vez por incidente y agrega un seguimiento en GLPI |
+
+**Change aprobado (C2):** un Change cuyo título contiene `sshd_config`, con validación global `3` (aprobada) y que no esté resuelto, cerrado, rechazado ni cancelado. Los Changes de ensayos anteriores hay que cerrarlos, si no, C2 no se dispara.
+
+**Línea base:** vive en los datos estáticos del flujo, que N8N solo guarda con el flujo **activo**, no con "Execute workflow".
+
+**Valores del contrato** (URL de GLPI, categoría, SLA, título, umbral de C3, chat de Telegram): nodo **Configuración** del flujo.
+
+### Instalación
+
+1. En el `.env` de la raíz: `GLPI_APP_TOKEN` y `GLPI_USER_TOKEN` (pasos 3 y 5) y `HASH_SSHD_WEBHOOK_TOKEN` (`openssl rand -hex 24`).
+2. Importar credenciales y flujos (crea las credenciales `Webhook hash_sshd`, `GLPI n8n-bot (login)` y `GLPI App-Token`, importa `proyecto2/n8n_workflow.json` y lo activa):
+   ```bash
+   bash scripts/n8n-import.sh
+   ```
+3. Instalar el script en el host:
+   ```bash
+   sudo cp proyecto2/script/hash_sshd.env.example /etc/hash_sshd.env
+   sudo nano /etc/hash_sshd.env      # token del paso 1 y ruta de nginx/certs/server.crt
+   sudo chown root:root /etc/hash_sshd.env && sudo chmod 600 /etc/hash_sshd.env
+   sudo chmod 755 proyecto2/script/hash_sshd.sh
+   ```
+4. Registrar la línea base: `sudo proyecto2/script/hash_sshd.sh --baseline`.
+5. Opcional, para que corra solo: copiar `hash_sshd.cron.example` a `/etc/cron.d/hash_sshd` con la ruta real.
+
+### Prueba (estudio de caso)
+
+```bash
+sudo proyecto2/script/hash_sshd.sh --baseline                      # 1. línea base
+sudo cp /etc/ssh/sshd_config /root/sshd_config.bak
+echo "PermitRootLogin yes" | sudo tee -a /etc/ssh/sshd_config      # 2. cambio no autorizado
+sudo proyecto2/script/hash_sshd.sh                                  # 3. C1 + C2 + incidente
+#  4. crear y aprobar el Change "Revertir cambio en sshd_config" en GLPI
+sudo cp /root/sshd_config.bak /etc/ssh/sshd_config                  #    revertir
+sudo proyecto2/script/hash_sshd.sh                                  # 5. cierre automático
+```
+
+Para C3 sin esperar una hora: en el nodo **Configuración** poner `c3_umbral_minutos: 5`, guardar, dejar un incidente crítico abierto y esperar la siguiente ejecución programada. Después volver a 60.
+
+### Problemas comunes
+
+- **HTTP 403 en el script:** el token de `/etc/hash_sshd.env` no coincide con `HASH_SSHD_WEBHOOK_TOKEN` del `.env`. Si se cambia, volver a correr `scripts/n8n-import.sh`.
+- **HTTP 404 en el script:** el flujo no está activo.
+- **`ERROR_SESSION_TOKEN_INVALID` o 401 en N8N:** revisar los tokens de GLPI (`bash proyecto2/scripts/verificar_api.sh`).
+- **El incidente queda "Resuelto" y no "Cerrado":** el perfil de `n8n-bot` necesita el derecho de cerrar tickets (Administración > Perfiles > Technician > Asistencia > Ticket).
+
+### Capturas para el informe (sección 6)
+
+- El flujo completo abierto en el editor de N8N
+- Telegram: C1, C2 y C3, con hora y número de ticket
+- El incidente creado por N8N: descripción con el hash, prioridad, pestaña SLA
+- El historial del incidente mostrando la solución y el cierre hechos por `n8n-bot`
+- Una ejecución exitosa del flujo (pestaña Executions)

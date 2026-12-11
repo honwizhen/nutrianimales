@@ -9,7 +9,7 @@ set -a; . ./.env; set +a
 C=nutri_n8n
 docker exec "$C" true 2>/dev/null || { echo "El contenedor $C no esta corriendo"; exit 1; }
 
-echo "[1/3] Credenciales (Postgres ti_db y Telegram)"
+echo "[1/3] Credenciales (Postgres ti_db, Telegram, GLPI y webhook hash_sshd)"
 docker exec -i "$C" sh -c 'umask 077; cat > /tmp/cred.json' <<JSON
 [
   {
@@ -31,17 +31,37 @@ docker exec -i "$C" sh -c 'umask 077; cat > /tmp/cred.json' <<JSON
     "name": "Telegram NutriAnimales",
     "type": "telegramApi",
     "data": { "accessToken": "${TELEGRAM_BOT_TOKEN}" }
+  },
+  {
+    "id": "nutriHashSshdHook01",
+    "name": "Webhook hash_sshd",
+    "type": "httpHeaderAuth",
+    "data": { "name": "Authorization", "value": "Bearer ${HASH_SSHD_WEBHOOK_TOKEN:-}" }
+  },
+  {
+    "id": "nutriGlpiLogin01",
+    "name": "GLPI n8n-bot (login)",
+    "type": "httpCustomAuth",
+    "data": { "json": "{\"headers\":{\"App-Token\":\"${GLPI_APP_TOKEN:-}\",\"Authorization\":\"user_token ${GLPI_USER_TOKEN:-}\"}}" }
+  },
+  {
+    "id": "nutriGlpiApp01",
+    "name": "GLPI App-Token",
+    "type": "httpHeaderAuth",
+    "data": { "name": "App-Token", "value": "${GLPI_APP_TOKEN:-}" }
   }
 ]
 JSON
 docker exec "$C" sh -c 'n8n import:credentials --input=/tmp/cred.json; rm -f /tmp/cred.json'
 
 echo "[2/3] Flujos"
-IDS=$(grep -ho '"id": "nutri[A-Za-z0-9]*"' n8n/workflows/*.json | cut -d'"' -f4 | grep -vE 'Pg|Telegram')
+# Flujos del Proyecto I + flujo del Proyecto II (proyecto2/n8n_workflow.json)
+FLOWS=(n8n/workflows/*.json proyecto2/n8n_workflow.json)
+IDS=$(grep -ho '"id": "nutri[A-Za-z0-9]*"' "${FLOWS[@]}" | cut -d'"' -f4 | grep -vE 'Pg|Telegram|Glpi(Login|App)|HashSshdHook' | sort -u)
 for id in $IDS; do   # un flujo publicado no se puede sobrescribir: despublicar primero (repetible)
   docker exec "$C" n8n unpublish:workflow --id="$id" >/dev/null 2>&1 || true
 done
-for f in n8n/workflows/*.json; do
+for f in "${FLOWS[@]}"; do
   docker cp "$f" "$C:/tmp/wf.json"
   docker exec "$C" sh -c 'n8n import:workflow --input=/tmp/wf.json && rm -f /tmp/wf.json'
 done
