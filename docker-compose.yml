@@ -74,7 +74,8 @@ services:
     image: dpage/pgadmin4:9.18
     container_name: nutri_pgadmin
     restart: unless-stopped
-    user: "1000:1000"
+    # Grupo 0 (no es root): la imagen solo deja escribir config_distro.py a ese grupo.
+    user: "1000:0"
     environment:
       PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL}
       PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD}

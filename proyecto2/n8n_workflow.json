@@ -145,14 +145,15 @@
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
       "position": [
-        3600,
+        3840,
         400
       ],
       "parameters": {
         "chatId": "={{ $json.chat_id }}",
-        "text": "={{ $json.mensaje }}",
+        "text": "={{ $json.mensaje.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}",
         "additionalFields": {
-          "appendAttribution": false
+          "appendAttribution": false,
+          "parse_mode": "HTML"
         }
       },
       "credentials": {
@@ -160,7 +161,10 @@
           "id": "nutriTelegram01",
           "name": "Telegram NutriAnimales"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 3000
     },
     {
       "id": "5b400aba-3a7f-5bdc-97f7-9557d1067000",
@@ -511,12 +515,65 @@
       }
     },
     {
+      "id": "daea5eef-0b54-57c4-8aee-c765b37733b2",
+      "name": "GLPI - Buscar servidor (CMDB)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3120,
+        660
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Configuración').first().json.cfg.glpi_url }}/Computer",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Session-Token",
+              "value": "={{ $('GLPI - Abrir sesión').first().json.session_token }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "data"
+            }
+          }
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "searchText[name]",
+              "value": "={{ $('Configuración').first().json.cfg.host }}"
+            },
+            {
+              "name": "range",
+              "value": "0-999"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "nutriGlpiApp01",
+          "name": "GLPI App-Token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
       "id": "4ac5c4a0-12a6-5b45-87da-f4a7fd0ac516",
       "name": "GLPI - Crear incidente crítico",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        3120,
+        3360,
         660
       ],
       "parameters": {
@@ -536,7 +593,7 @@
         "options": {},
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($json.body_ticket) }}"
+        "jsonBody": "={{ (() => {\n  const body = $('Evaluar Change aprobado').first().json.body_ticket;\n  let equipos = [];\n  try { equipos = JSON.parse($json.data || '[]'); } catch (e) { /* CMDB no disponible: se crea sin vínculo */ }\n  const host = $('Configuración').first().json.cfg.host;\n  const srv = Array.isArray(equipos) ? equipos.find(c => c.name === host) : null;\n  if (srv) body.input.items_id = { Computer: [Number(srv.id)] };\n  return JSON.stringify(body);\n})() }}"
       },
       "credentials": {
         "httpHeaderAuth": {
@@ -551,7 +608,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        3360,
+        3600,
         660
       ],
       "parameters": {
@@ -653,9 +710,10 @@
       ],
       "parameters": {
         "chatId": "={{ $json.chat_id }}",
-        "text": "={{ $json.mensaje }}",
+        "text": "={{ $json.mensaje.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}",
         "additionalFields": {
-          "appendAttribution": false
+          "appendAttribution": false,
+          "parse_mode": "HTML"
         }
       },
       "credentials": {
@@ -663,7 +721,10 @@
           "id": "nutriTelegram01",
           "name": "Telegram NutriAnimales"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 3000
     },
     {
       "id": "af60f79b-bec4-5173-9e89-246ee669be30",
@@ -940,7 +1001,7 @@
         ],
         [
           {
-            "node": "GLPI - Crear incidente crítico",
+            "node": "GLPI - Buscar servidor (CMDB)",
             "type": "main",
             "index": 0
           }
@@ -1018,6 +1079,17 @@
         [
           {
             "node": "GLPI - Seguimiento C3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GLPI - Buscar servidor (CMDB)": {
+      "main": [
+        [
+          {
+            "node": "GLPI - Crear incidente crítico",
             "type": "main",
             "index": 0
           }

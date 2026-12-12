@@ -9,6 +9,7 @@ Crea, si no existen (se puede correr varias veces):
   - CMDB: servidor nutrianimales-srv01 + cada contenedor Docker como activo,
     vinculado al servidor como maquina virtual y en el analisis de impacto
   - Usuario n8n-bot con perfil Technician
+  - Derecho "Cambiar la prioridad" para Technician (N8N crea incidentes con prioridad 6)
 
 Uso (en el host, desde la carpeta del proyecto):
   python3 scripts/glpi_setup.py            # lee .env
@@ -38,6 +39,7 @@ CRITICAL_SLA = "SLA Crítico 1h"
 RULE_NAME = "Configuración crítica -> SLA Crítico 1h"
 BOT_LOGIN = "n8n-bot"
 TECHNICIAN_PROFILE_ID = 6  # perfil "Technician" de una instalacion limpia
+TICKET_CHANGE_PRIORITY = 65536  # derecho "Cambiar la prioridad" (Ticket::CHANGEPRIORITY)
 SERVER_TYPE = "Servidor"
 CONTAINER_TYPE = "Contenedor Docker"
 VM_TYPE = "Docker"
@@ -120,7 +122,8 @@ class Glpi:
     def create(self, itemtype, data):
         if self.dry_run:
             self._fake_id += 1
-            print(f"   [dry-run] POST {itemtype} {json.dumps(data, ensure_ascii=False)}")
+            shown = {k: "***" if k.startswith("password") else v for k, v in data.items()}
+            print(f"   [dry-run] POST {itemtype} {json.dumps(shown, ensure_ascii=False)}")
             return self._fake_id
         result = self._call("POST", f"/{itemtype}", {"input": data})
         if isinstance(result, list):
@@ -282,6 +285,27 @@ def setup_bot_user(g, password):
     print(f"   + User '{BOT_LOGIN}' creado (id {uid}) con perfil Technician")
 
 
+def setup_bot_rights(g):
+    """Sin este derecho GLPI ignora la prioridad 6 que envia N8N y la recalcula con la
+    matriz urgencia x impacto (5 x 5 = 5). C3 solo vigila incidentes de prioridad 6."""
+    print("6. Derecho 'Cambiar la prioridad' en el perfil Technician")
+    if g.dry_run:
+        print("   [dry-run] PUT ProfileRight ticket |= 65536")
+        return
+    rows = g._call("GET", f"/Profile/{TECHNICIAN_PROFILE_ID}/ProfileRight?range=0-999") or []
+    right = next((r for r in rows if r["name"] == "ticket"), None)
+    if not right:
+        print("   ! no se encontro el derecho 'ticket' del perfil Technician")
+        return
+    current = int(right["rights"])
+    if current & TICKET_CHANGE_PRIORITY:
+        print("   = ya lo tiene")
+        return
+    g._call("PUT", f"/ProfileRight/{right['id']}",
+            {"input": {"id": right["id"], "rights": current | TICKET_CHANGE_PRIORITY}})
+    print("   + agregado")
+
+
 def main():
     dry_run = "--dry-run" in sys.argv
     env = load_env()
@@ -298,6 +322,7 @@ def main():
         setup_rule(g, category, slas[CRITICAL_SLA])
         setup_cmdb(g, env.get("HOST_NAME", "nutrianimales-srv01"))
         setup_bot_user(g, env.get("N8N_BOT_PASSWORD", ""))
+        setup_bot_rights(g)
     finally:
         g.close()
     print("\nListo. IDs para el contrato del grupo:")
