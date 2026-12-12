@@ -199,3 +199,64 @@ Para C3 sin esperar una hora: en el nodo **Configuración** poner `c3_umbral_min
 - El incidente creado por N8N: descripción con el hash, prioridad, pestaña SLA
 - El historial del incidente mostrando la solución y el cierre hechos por `n8n-bot`
 - Una ejecución exitosa del flujo (pestaña Executions)
+
+## 8. Procesos ITIL: cambios, problemas y no conformidades (Persona 3)
+
+Script: `scripts/glpi_itil.py`, que usa el mismo `.env` que `glpi_setup.py`, más `GLPI_APROBADOR_PASSWORD`. Igual que en el paso 4, necesita **Habilitar las credenciales del login** activo mientras corre; desactivarlo al terminar.
+
+### Antes del ensayo (una vez, en la instancia de la exposición)
+
+```bash
+python3 scripts/glpi_itil.py preparar
+```
+
+Crea:
+
+- El usuario aprobador `gerente.ti`, con perfil Supervisor.
+- La plantilla de Change **Cambio de configuración crítica**, con título, plan de despliegue, plan de reversión (obligatorio) y checklist ya llenos.
+- La plantilla de Problem **Problema de configuración crítica**, con síntoma, impacto y causa raíz.
+- La categoría **Auditoría interna > No conformidad**.
+
+Las dos plantillas quedan asociadas a la categoría *Seguridad > Configuración crítica*: al elegir esa categoría, el formulario se llena solo.
+
+### Paso 7 en vivo: crear y aprobar el Change desde GLPI
+
+1. Abrir el incidente creado por N8N: *Asistencia > Casos > [C1] Cambio en sshd_config…*
+2. Pestaña **Cambios** > **Crear un cambio desde este caso**. Así el Change queda vinculado al incidente y aparece en su historial.
+3. Categoría **Seguridad > Configuración crítica**. La plantilla llena el título "Revertir cambio no autorizado en sshd_config" y la pestaña de análisis y planes. Guardar.
+4. Pestaña **Aprobaciones** > **Enviar una solicitud de aprobación** > aprobador `gerente.ti` > Agregar.
+5. Abrir una ventana privada del navegador, entrar como `gerente.ti` > *Asistencia > Cambios* > el Change > **Aprobaciones** > **Aprobar**, con un comentario. Desde ese momento N8N ya no dispara C2 para este cambio.
+6. Mostrar en la pestaña **Aprobaciones** el aprobador, la fecha de aprobación y el estado "Aprobado". En la pestaña **Planes** se ve el plan de reversión.
+7. Después del paso 9 (cierre automático del incidente), en el Change: estado **Aplicado**, que es el "ejecutado" del profesor, más una tarea que diga "sshd_config restaurado a la línea base". Guardar.
+
+Respaldo si algo falla en vivo: `python3 scripts/glpi_itil.py change --ticket N` crea, vincula y aprueba el Change; `ejecutar-change --change M` lo pasa a Aplicado.
+
+### Paso 10: Problem con causa raíz
+
+Desde la interfaz: en el incidente, pestaña **Problemas** > **Crear un problema desde este caso** > categoría *Seguridad > Configuración crítica*. La plantilla llena síntoma, impacto y causa raíz. Guardar. En la pestaña **Cambios** del Problem se vincula el Change.
+
+Con el script, que además vincula el servidor de la CMDB al incidente y al problema:
+
+```bash
+python3 scripts/glpi_itil.py problema --ticket N --change M
+```
+
+### Requerimiento 6: no conformidades
+
+```bash
+python3 scripts/glpi_itil.py no-conformidades --ticket N --change M
+```
+
+Registra dos casos de tipo solicitud en *Auditoría interna > No conformidad*. Cada uno queda vinculado al incidente y al Change, con la acción correctiva como tarea asignada a `gerente.ti`:
+
+- **NC-01:** cambio en configuración crítica sin Change aprobado (A.8.32).
+- **NC-02:** la política no define el procedimiento de cambio de emergencia (A.8.32 y A.5.26).
+
+El texto está en `NON_CONFORMITIES`, al inicio del script, y debe coincidir con `docs/05_informe_auditoria.docx`.
+
+### Capturas (Persona 3)
+
+- El Change: pestaña **Aprobaciones** con aprobador, fecha y estado; pestaña **Planes** con el plan de reversión; estado Aplicado.
+- El Problem: pestaña **Análisis** con la causa raíz, y pestaña **Casos** con el incidente vinculado.
+- Las 2 no conformidades, con la tarea de acción correctiva visible.
+- El historial del incidente con el Change vinculado y el cierre hecho por `n8n-bot`.
