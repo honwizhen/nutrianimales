@@ -37,6 +37,8 @@ Si en vez del login aparece el asistente de instalación ("Instalar / Actualizar
 
 Si UFW está activo, abrir el puerto con `sudo ufw allow 8090/tcp`. Esto dispara la alerta H1 del Proyecto I: es un cambio esperado.
 
+**Zona horaria:** `glpi/zona_horaria.ini` pone PHP en `America/Costa_Rica`. La imagen viene en UTC y GLPI guardaría las fechas 6 horas adelantadas, con lo que C3 saldría 6 horas tarde. Si GLPI ya estaba instalado sin este archivo: `docker compose up -d` (recrea el contenedor, no borra datos) y volver a correr `scripts/glpi_setup.py`. Los casos creados antes conservan la hora corrida.
+
 ## 2. Asegurar las cuentas por defecto
 
 GLPI crea cuatro cuentas con contraseñas conocidas. En Administración > Usuarios:
@@ -79,6 +81,7 @@ Crea:
 | Regla de negocio | Ticket nuevo con la categoría anterior recibe `SLA Crítico 1h` |
 | CMDB | Servidor `nutrianimales-srv01` (tipo Servidor) y cada contenedor (tipo Contenedor Docker), vinculados en la pestaña de virtualización del servidor y en el análisis de impacto |
 | Usuario | `n8n-bot` con perfil Technician como perfil predeterminado |
+| Derecho | "Cambiar la prioridad" en el perfil Technician. Sin él GLPI baja a 5 la prioridad 6 que envía N8N, y C3 no se dispara |
 
 Al final imprime los IDs de la categoría y los SLA. Compartirlos con el grupo.
 
@@ -142,7 +145,7 @@ hash_sshd.sh ──POST /webhook/hash-sshd──► N8N ──API REST──► 
 | Situación | Qué hace N8N |
 |---|---|
 | Primer envío o `hash_sshd.sh --baseline` | Guarda el hash como línea base y avisa por Telegram |
-| Hash distinto y **sin** Change aprobado | Crea el incidente en GLPI (título del contrato, hash en la descripción, categoría 2, prioridad 6, SLA Crítico 1h) y envía **C1** y **C2** con el número de ticket |
+| Hash distinto y **sin** Change aprobado | Crea el incidente en GLPI (título del contrato, hash en la descripción, categoría 2, prioridad 6, SLA Crítico 1h), lo vincula al servidor de la CMDB y envía **C1** y **C2** con el número de ticket |
 | Hash distinto con Change aprobado | Solo **C1** informativa con el número del Change; no crea incidente |
 | Hash distinto y ya hay incidente abierto | Nada (evita duplicados cada 5 minutos) |
 | Hash igual a la línea base y hay incidente abierto | Registra una solución, cierra el incidente (estado 6) y avisa por Telegram |
@@ -183,12 +186,14 @@ sudo cp /root/sshd_config.bak /etc/ssh/sshd_config                  #    reverti
 sudo proyecto2/script/hash_sshd.sh                                  # 5. cierre automático
 ```
 
-Para C3 sin esperar una hora: en el nodo **Configuración** poner `c3_umbral_minutos: 5`, guardar, dejar un incidente crítico abierto y esperar la siguiente ejecución programada. Después volver a 60.
+Para C3 sin esperar una hora: en el nodo **Configuración** poner `c3_umbral_minutos: 5`, guardar **y publicar** (N8N 2.x sigue ejecutando la versión publicada, no el borrador), dejar un incidente crítico abierto y esperar la siguiente ejecución programada. Después volver a 60 y publicar. El equipo no puede entrar en suspensión: N8N deja de ejecutar los flujos programados (en macOS, `caffeinate -i`).
 
 ### Problemas comunes
 
 - **HTTP 403 en el script:** el token de `/etc/hash_sshd.env` no coincide con `HASH_SSHD_WEBHOOK_TOKEN` del `.env`. Si se cambia, volver a correr `scripts/n8n-import.sh`.
 - **HTTP 404 en el script:** el flujo no está activo.
+- **El script dice `[ok]` pero no llega nada a Telegram:** el webhook responde antes de procesar. Revisar Executions en N8N. `chat not found` = el bot de `TELEGRAM_BOT_TOKEN` no está en el chat `chat_id` del nodo Configuración.
+- **C1 sale sin C2 y no se crea el incidente:** quedó un Change aprobado de un ensayo anterior sin pasar a Aplicado.
 - **`ERROR_SESSION_TOKEN_INVALID` o 401 en N8N:** revisar los tokens de GLPI (`bash proyecto2/scripts/verificar_api.sh`).
 - **El incidente queda "Resuelto" y no "Cerrado":** el perfil de `n8n-bot` necesita el derecho de cerrar tickets (Administración > Perfiles > Technician > Asistencia > Ticket).
 
@@ -217,25 +222,25 @@ Crea:
 - La plantilla de Problem **Problema de configuración crítica**, con síntoma, impacto y causa raíz.
 - La categoría **Auditoría interna > No conformidad**.
 
-Las dos plantillas quedan asociadas a la categoría *Seguridad > Configuración crítica*: al elegir esa categoría, el formulario se llena solo.
+Las dos plantillas quedan asociadas a la categoría *Seguridad > Configuración crítica*: al elegir esa categoría, el formulario se llena solo (ver el paso 3: si ya viene elegida, hay que reelegirla).
 
 ### Paso 7 en vivo: crear y aprobar el Change desde GLPI
 
 1. Abrir el incidente creado por N8N: *Asistencia > Casos > [C1] Cambio en sshd_config…*
 2. Pestaña **Cambios** > **Crear un cambio desde este caso**. Así el Change queda vinculado al incidente y aparece en su historial.
-3. Categoría **Seguridad > Configuración crítica**. La plantilla llena el título "Revertir cambio no autorizado en sshd_config" y la pestaña de análisis y planes. Guardar.
+3. La categoría ya viene heredada del incidente, pero así **la plantilla no se aplica** y los planes quedan vacíos. Cambiarla a `-----`, esperar a que recargue y volver a elegir **Seguridad > Configuración crítica** (escoger la misma opción sin pasar por `-----` no hace nada). La plantilla llena el título "Revertir cambio no autorizado en sshd_config" y las secciones Análisis y Planes del panel derecho. Guardar.
 4. Pestaña **Aprobaciones** > **Enviar una solicitud de aprobación** > aprobador `gerente.ti` > Agregar.
 5. Abrir una ventana privada del navegador, entrar como `gerente.ti` > *Asistencia > Cambios* > el Change > **Aprobaciones** > **Aprobar**, con un comentario. Desde ese momento N8N ya no dispara C2 para este cambio.
-6. Mostrar en la pestaña **Aprobaciones** el aprobador, la fecha de aprobación y el estado "Aprobado". En la pestaña **Planes** se ve el plan de reversión.
+6. Mostrar en la pestaña **Aprobaciones** el aprobador, la fecha de aprobación y el estado "Aprobado". En la sección **Planes** del panel derecho (pestaña principal del Change) se ve el plan de reversión.
 7. Después del paso 9 (cierre automático del incidente), en el Change: estado **Aplicado**, que es el "ejecutado" del profesor, más una tarea que diga "sshd_config restaurado a la línea base". Guardar.
 
 Respaldo si algo falla en vivo: `python3 scripts/glpi_itil.py change --ticket N` crea, vincula y aprueba el Change; `ejecutar-change --change M` lo pasa a Aplicado.
 
 ### Paso 10: Problem con causa raíz
 
-Desde la interfaz: en el incidente, pestaña **Problemas** > **Crear un problema desde este caso** > categoría *Seguridad > Configuración crítica*. La plantilla llena síntoma, impacto y causa raíz. Guardar. En la pestaña **Cambios** del Problem se vincula el Change.
+Desde la interfaz: en el incidente, pestaña **Problemas** > **Crear un problema desde este caso** > cambiar la categoría a `-----` y volver a elegir *Seguridad > Configuración crítica*, igual que en el Change. La plantilla llena síntoma, impacto y causa raíz. Guardar. En la pestaña **Cambios** del Problem se vincula el Change.
 
-Con el script, que además vincula el servidor de la CMDB al incidente y al problema:
+Con el script, que además vincula el servidor de la CMDB al problema (al incidente lo vincula N8N al crearlo, porque GLPI no deja agregar elementos a un caso cerrado):
 
 ```bash
 python3 scripts/glpi_itil.py problema --ticket N --change M
@@ -252,11 +257,13 @@ Registra dos casos de tipo solicitud en *Auditoría interna > No conformidad*. C
 - **NC-01:** cambio en configuración crítica sin Change aprobado (A.8.32).
 - **NC-02:** la política no define el procedimiento de cambio de emergencia (A.8.32 y A.5.26).
 
+Solo se crean una vez: si ya existen de un ensayo, no se vinculan al incidente nuevo. Borrarlas (y vaciar la papelera) antes de la corrida definitiva.
+
 El texto está en `NON_CONFORMITIES`, al inicio del script, y debe coincidir con `docs/05_informe_auditoria.docx`.
 
 ### Capturas (Persona 3)
 
-- El Change: pestaña **Aprobaciones** con aprobador, fecha y estado; pestaña **Planes** con el plan de reversión; estado Aplicado.
-- El Problem: pestaña **Análisis** con la causa raíz, y pestaña **Casos** con el incidente vinculado.
+- El Change: pestaña **Aprobaciones** con aprobador, fecha y estado; sección **Planes** con el plan de reversión; estado Aplicado.
+- El Problem: sección **Análisis** con la causa raíz, y pestaña **Casos** con el incidente vinculado.
 - Las 2 no conformidades, con la tarea de acción correctiva visible.
 - El historial del incidente con el Change vinculado y el cierre hecho por `n8n-bot`.

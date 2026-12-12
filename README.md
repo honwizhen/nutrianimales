@@ -66,7 +66,7 @@ proyecto2/                Proyecto II: GLPI, hash_sshd.sh y flujo N8N de alertas
 
 | # | Medida | Implementacion | Evidencia esperada |
 |---|---|---|---|
-| 1 | Usuario no-root | `user: "1000:1000"` en n8n y pgadmin | `whoami` no es root |
+| 1 | Usuario no-root | `user: "1000:1000"` en n8n y `"1000:0"` en pgadmin | `whoami` no es root |
 | 2 | `.env` protegido | chmod 600 en setup.sh, `.env` en .gitignore | `-rw-------` |
 | 3 | Red aislada | `nutrianimales-net` (bridge) | `docker network inspect` |
 | 4 | Postgres sin puerto | servicio sin `ports:` | `docker compose ps`: solo nginx con 8080/8443 |
@@ -105,7 +105,7 @@ Cada alerta queda registrada en `alertas_auditoria` y se envia a Telegram con el
 
 Diez flujos en `n8n/workflows/` con la misma forma: `Cada minuto` (o `Probar manualmente`) → `Consultar` (Postgres, credencial `Postgres ti_db`) → `Construir alerta` (Code) → `Enviar alerta` (Execute Workflow al subflujo `enviar_alerta`, que deduplica, envía a Telegram y registra en `alertas_auditoria`).
 
-Requisito: el subflujo `enviar_alerta` debe estar **publicado** (activo). N8N 2.x rechaza llamar un subflujo sin versión publicada (`Workflow is not active and cannot be executed`). `scripts/n8n-import.sh` solo publica los flujos cuyo id empieza con `nutri`.
+Requisito: el subflujo `enviar_alerta` debe estar **publicado** (activo). N8N 2.x rechaza llamar un subflujo sin versión publicada (`Workflow is not active and cannot be executed`). `scripts/n8n-import.sh` publica los flujos cuyo id empieza con `nutri` y también `enviar_alerta`.
 
 | Alerta | Archivo | Fuente | Umbral | dedup_key (minutos) |
 |---|---|---|---|---|

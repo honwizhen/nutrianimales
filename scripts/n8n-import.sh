@@ -57,13 +57,14 @@ docker exec "$C" sh -c 'n8n import:credentials --input=/tmp/cred.json; rm -f /tm
 echo "[2/3] Flujos"
 # Flujos del Proyecto I + flujo del Proyecto II (proyecto2/n8n_workflow.json)
 FLOWS=(n8n/workflows/*.json proyecto2/n8n_workflow.json)
-IDS=$(grep -ho '"id": "nutri[A-Za-z0-9]*"' "${FLOWS[@]}" | cut -d'"' -f4 | grep -vE 'Pg|Telegram|Glpi(Login|App)|HashSshdHook' | sort -u)
+IDS=$(grep -ho '"id": "nutri[A-Za-z0-9]*"' "${FLOWS[@]}" | cut -d'"' -f4 | grep -vE 'Pg|Telegram|Groq|Glpi(Login|App)|HashSshdHook' | sort -u)
+IDS="$IDS O1TNOSUgN1vWx7FC"   # subflujo enviar_alerta: si no queda publicado, fallan D1-D7 y H3-H5
 for id in $IDS; do   # un flujo publicado no se puede sobrescribir: despublicar primero (repetible)
   docker exec "$C" n8n unpublish:workflow --id="$id" >/dev/null 2>&1 || true
 done
 for f in "${FLOWS[@]}"; do
-  docker cp "$f" "$C:/tmp/wf.json"
-  docker exec "$C" sh -c 'n8n import:workflow --input=/tmp/wf.json && rm -f /tmp/wf.json'
+  # Por stdin y no con docker cp: cp conserva el uid del host y, si no es 1000, rm falla y aborta.
+  docker exec -i "$C" sh -c 'cat > /tmp/flujo.json && n8n import:workflow --input=/tmp/flujo.json && rm -f /tmp/flujo.json' <"$f"
 done
 
 echo "[3/3] Publicacion"

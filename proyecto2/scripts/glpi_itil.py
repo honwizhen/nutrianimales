@@ -157,7 +157,11 @@ def server_id(g):
 
 
 def link(g, itemtype, data, label):
+    # GLPI 11 responde ERROR_GLPI_ADD sin detalle si el vínculo ya existe: se busca antes.
     try:
+        if g.find(itemtype, **{k: v for k, v in data.items() if k != "link"}):
+            print(f"   = vínculo {label} ya existe")
+            return
         g.create(itemtype, data)
         print(f"   + vínculo {label}")
     except RuntimeError as err:
@@ -289,6 +293,8 @@ def cmd_problema(env, args):
         if srv:
             link(g, "Item_Problem", {"problems_id": pid, "itemtype": "Computer", "items_id": srv},
                  f"Problem #{pid} <-> {HOST} (CMDB)")
+            # Normalmente ya lo vinculó N8N al crear el incidente. GLPI no deja agregar
+            # elementos a un caso cerrado, así que aquí solo aplica si sigue abierto.
             link(g, "Item_Ticket", {"tickets_id": args.ticket, "itemtype": "Computer",
                                     "items_id": srv}, f"incidente #{args.ticket} <-> {HOST} (CMDB)")
     finally:

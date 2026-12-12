@@ -44,6 +44,7 @@ services:
       TZ: ${TZ:-America/Costa_Rica}
     volumes:
       - glpi_data:/var/glpi
+      - ./glpi/zona_horaria.ini:/usr/local/etc/php/conf.d/zz-zona-horaria.ini:ro
     ports:
       - "${GLPI_PORT:-8090}:80"   # 8080 ya lo usa nginx del Proyecto I
     networks: [glpi_net, nutrianimales-net]
