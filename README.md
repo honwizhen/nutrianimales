@@ -14,7 +14,7 @@ Stack: PostgreSQL 16, N8N, pgAdmin, Nginx (HTTPS), Loki y Grafana Alloy, todo en
 
 ```bash
 git clone https://github.com/honwizhen/nutrianimales.git && cd nutrianimales
-chmod +x scripts/*.sh script/*.sh
+chmod +x scripts/*.sh proyecto2/script/*.sh
 ./scripts/setup.sh          # .env con contrasenas aleatorias, volumenes chmod 700, certificados
 nano .env                   # agregar GROQ_API_KEY, TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID
 docker compose up -d
